@@ -152,6 +152,7 @@ struct ContentView: View {
                 .tabItem { Label("المحوّل", systemImage: "arrow.left.arrow.right") }
         }
         .tint(Color(red: 0.05, green: 0.45, blue: 0.35))
+        .preferredColorScheme(.light)
     }
 }
 
