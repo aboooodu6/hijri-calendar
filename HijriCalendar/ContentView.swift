@@ -113,23 +113,7 @@ final class AppointmentStore: ObservableObject {
         }
     }
 
-    private static var seed: [Appointment] {
-        var calendar = Calendar(identifier: .gregorian)
-        calendar.timeZone = TimeZone(identifier: "Asia/Riyadh") ?? .current
-        func make(_ year: Int, _ month: Int, _ day: Int, _ hour: Int, _ minute: Int) -> Date {
-            calendar.date(from: DateComponents(year: year, month: month, day: day, hour: hour, minute: minute)) ?? Date()
-        }
-        return [
-            Appointment(title: "موعد عيادة السكري الافتراضية",
-                        date: make(2026, 12, 27, 13, 20),
-                        reminderDaysBefore: 6,
-                        notes: "التذكير المبكر عشان التحليل.", category: "مستشفى"),
-            Appointment(title: "موعد إبراهيم لطب وجراحة العيون",
-                        date: make(2027, 2, 1, 8, 30),
-                        reminderDaysBefore: 1,
-                        notes: "موعد افتراضي.", category: "مستشفى")
-        ]
-    }
+    private static var seed: [Appointment] { [] }
 
     func add(_ appointment: Appointment) {
         appointments.append(appointment)
