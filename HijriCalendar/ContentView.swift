@@ -192,6 +192,8 @@ struct ContentView: View {
                 .tabItem { Label("مواعيدي", systemImage: "bell") }
             CalendarView()
                 .tabItem { Label("التقويم", systemImage: "calendar") }
+            PrayerView()
+                .tabItem { Label("الصلاة", systemImage: "moon.stars.fill") }
             ConverterView()
                 .tabItem { Label("المحوّل", systemImage: "arrow.left.arrow.right") }
         }

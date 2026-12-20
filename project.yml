@@ -18,6 +18,8 @@ targets:
       path: HijriCalendar/Info.plist
       properties:
         CFBundleDisplayName: التقويم الهجري
+        NSLocationWhenInUseUsageDescription: لتحديد مدينتك وحساب أوقات الصلاة واتجاه القبلة
+        NSCameraUsageDescription: لتحديد اتجاه القبلة بالكاميرا
         UILaunchScreen: {}
         UISupportedInterfaceOrientations:
           - UIInterfaceOrientationPortrait
