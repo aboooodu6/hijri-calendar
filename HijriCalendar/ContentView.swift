@@ -1,5 +1,7 @@
 import SwiftUI
 import UserNotifications
+import PhotosUI
+import UIKit
 
 // MARK: - Model
 
@@ -9,6 +11,7 @@ struct Appointment: Identifiable, Codable, Equatable {
     var date: Date
     var reminderDaysBefore: Int
     var notes: String = ""
+    var photoData: Data? = nil
 }
 
 @MainActor
@@ -49,6 +52,16 @@ final class AppointmentStore: ObservableObject {
     func add(_ appointment: Appointment) {
         appointments.append(appointment)
         appointments.sort { $0.date < $1.date }
+        scheduleNotification(for: appointment)
+    }
+
+    func update(_ appointment: Appointment) {
+        guard let index = appointments.firstIndex(where: { $0.id == appointment.id }) else { return }
+        appointments[index] = appointment
+        appointments.sort { $0.date < $1.date }
+        UNUserNotificationCenter.current().removePendingNotificationRequests(
+            withIdentifiers: [appointment.id.uuidString]
+        )
         scheduleNotification(for: appointment)
     }
 
@@ -144,10 +157,10 @@ enum DateFormatting {
 struct ContentView: View {
     var body: some View {
         TabView {
-            CalendarView()
-                .tabItem { Label("التقويم", systemImage: "calendar") }
             AppointmentsView()
                 .tabItem { Label("مواعيدي", systemImage: "bell") }
+            CalendarView()
+                .tabItem { Label("التقويم", systemImage: "calendar") }
             ConverterView()
                 .tabItem { Label("المحوّل", systemImage: "arrow.left.arrow.right") }
         }
@@ -329,6 +342,18 @@ struct AppointmentsView: View {
                         .foregroundStyle(.secondary)
                 }
                 ForEach(store.appointments) { appointment in
+                    NavigationLink {
+                        AppointmentDetailView(appointment: appointment)
+                    } label: {
+                    HStack(spacing: 12) {
+                    if let photoData = appointment.photoData,
+                       let uiImage = UIImage(data: photoData) {
+                        Image(uiImage: uiImage)
+                            .resizable()
+                            .scaledToFill()
+                            .frame(width: 56, height: 56)
+                            .clipShape(RoundedRectangle(cornerRadius: 10))
+                    }
                     VStack(alignment: .leading, spacing: 4) {
                         Text(appointment.title)
                             .font(.headline)
@@ -346,7 +371,9 @@ struct AppointmentsView: View {
                                 .foregroundStyle(.secondary)
                         }
                     }
+                    }
                     .padding(.vertical, 4)
+                    }
                 }
                 .onDelete { store.delete(at: $0) }
             }
@@ -386,10 +413,25 @@ struct AddAppointmentView: View {
     @State private var date = Date()
     @State private var reminderDaysBefore = 1
     @State private var notes = ""
+    @State private var photoItem: PhotosPickerItem?
+    @State private var photoData: Data?
 
     var body: some View {
         NavigationStack {
             Form {
+                Section("صورة الموعد") {
+                    PhotosPicker(selection: $photoItem, matching: .images) {
+                        Label(photoData == nil ? "إرفاق صورة الموعد" : "تغيير الصورة",
+                              systemImage: "photo.badge.plus")
+                    }
+                    if let photoData, let uiImage = UIImage(data: photoData) {
+                        Image(uiImage: uiImage)
+                            .resizable()
+                            .scaledToFit()
+                            .frame(maxHeight: 220)
+                            .clipShape(RoundedRectangle(cornerRadius: 12))
+                    }
+                }
                 Section("الموعد") {
                     TextField("اسم الموعد", text: $title)
                     DatePicker("التاريخ والوقت", selection: $date)
@@ -406,6 +448,13 @@ struct AddAppointmentView: View {
                 }
             }
             .navigationTitle("موعد جديد")
+            .onChange(of: photoItem) { newItem in
+                Task {
+                    if let data = try? await newItem?.loadTransferable(type: Data.self) {
+                        photoData = UIImage(data: data)?.jpegData(compressionQuality: 0.6) ?? data
+                    }
+                }
+            }
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button("إلغاء") { dismiss() }
@@ -416,7 +465,8 @@ struct AddAppointmentView: View {
                             title: title.trimmingCharacters(in: .whitespaces),
                             date: date,
                             reminderDaysBefore: reminderDaysBefore,
-                            notes: notes
+                            notes: notes,
+                            photoData: photoData
                         ))
                         dismiss()
                     }
@@ -424,6 +474,58 @@ struct AddAppointmentView: View {
                 }
             }
         }
+    }
+}
+
+
+struct AppointmentDetailView: View {
+    @EnvironmentObject private var store: AppointmentStore
+    @State var appointment: Appointment
+    @State private var photoItem: PhotosPickerItem?
+
+    var body: some View {
+        Form {
+            Section("صورة الموعد") {
+                if let photoData = appointment.photoData,
+                   let uiImage = UIImage(data: photoData) {
+                    Image(uiImage: uiImage)
+                        .resizable()
+                        .scaledToFit()
+                        .clipShape(RoundedRectangle(cornerRadius: 12))
+                } else {
+                    Text("ما فيه صورة مرفقة بعد.")
+                        .foregroundStyle(.secondary)
+                }
+                PhotosPicker(selection: $photoItem, matching: .images) {
+                    Label(appointment.photoData == nil ? "إرفاق صورة الموعد" : "تغيير الصورة",
+                          systemImage: "photo.badge.plus")
+                }
+            }
+            Section("الموعد") {
+                TextField("اسم الموعد", text: $appointment.title)
+                    .font(.headline)
+                DatePicker("التاريخ والوقت", selection: $appointment.date)
+                Text(DateFormatting.hijri(appointment.date))
+                    .foregroundStyle(.secondary)
+            }
+            Section("التذكير") {
+                Stepper("قبل الموعد بـ \(appointment.reminderDaysBefore) يوم",
+                        value: $appointment.reminderDaysBefore, in: 0...30)
+            }
+            Section("ملاحظات") {
+                TextField("ملاحظات (اختياري)", text: $appointment.notes)
+            }
+        }
+        .navigationTitle("تفاصيل الموعد")
+        .onChange(of: photoItem) { newItem in
+            Task {
+                if let data = try? await newItem?.loadTransferable(type: Data.self) {
+                    appointment.photoData = UIImage(data: data)?.jpegData(compressionQuality: 0.6) ?? data
+                    store.update(appointment)
+                }
+            }
+        }
+        .onDisappear { store.update(appointment) }
     }
 }
 
