@@ -1,0 +1,449 @@
+import SwiftUI
+import UserNotifications
+
+// MARK: - Model
+
+struct Appointment: Identifiable, Codable, Equatable {
+    var id = UUID()
+    var title: String
+    var date: Date
+    var reminderDaysBefore: Int
+    var notes: String = ""
+}
+
+@MainActor
+final class AppointmentStore: ObservableObject {
+    @Published var appointments: [Appointment] = [] {
+        didSet { save() }
+    }
+
+    private let key = "appointments.v1"
+
+    init() {
+        if let data = UserDefaults.standard.data(forKey: key),
+           let decoded = try? JSONDecoder().decode([Appointment].self, from: data) {
+            appointments = decoded.sorted { $0.date < $1.date }
+        } else {
+            appointments = Self.seed.sorted { $0.date < $1.date }
+        }
+    }
+
+    private static var seed: [Appointment] {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(identifier: "Asia/Riyadh") ?? .current
+        func make(_ year: Int, _ month: Int, _ day: Int, _ hour: Int, _ minute: Int) -> Date {
+            calendar.date(from: DateComponents(year: year, month: month, day: day, hour: hour, minute: minute)) ?? Date()
+        }
+        return [
+            Appointment(title: "موعد عيادة السكري الافتراضية",
+                        date: make(2026, 12, 27, 13, 20),
+                        reminderDaysBefore: 6,
+                        notes: "التذكير المبكر عشان التحليل."),
+            Appointment(title: "موعد إبراهيم لطب وجراحة العيون",
+                        date: make(2027, 2, 1, 8, 30),
+                        reminderDaysBefore: 1,
+                        notes: "موعد افتراضي.")
+        ]
+    }
+
+    func add(_ appointment: Appointment) {
+        appointments.append(appointment)
+        appointments.sort { $0.date < $1.date }
+        scheduleNotification(for: appointment)
+    }
+
+    func delete(at offsets: IndexSet) {
+        let removed = offsets.map { appointments[$0] }
+        appointments.remove(atOffsets: offsets)
+        UNUserNotificationCenter.current().removePendingNotificationRequests(
+            withIdentifiers: removed.map { $0.id.uuidString }
+        )
+    }
+
+    private func save() {
+        if let data = try? JSONEncoder().encode(appointments) {
+            UserDefaults.standard.set(data, forKey: key)
+        }
+    }
+
+    private func scheduleNotification(for appointment: Appointment) {
+        let center = UNUserNotificationCenter.current()
+        center.requestAuthorization(options: [.alert, .sound, .badge]) { granted, _ in
+            guard granted else { return }
+            let fireDate = Calendar.current.date(
+                byAdding: .day, value: -appointment.reminderDaysBefore, to: appointment.date
+            ) ?? appointment.date
+            guard fireDate > Date() else { return }
+
+            let content = UNMutableNotificationContent()
+            content.title = "تذكير موعد"
+            content.body = appointment.reminderDaysBefore == 0
+                ? appointment.title
+                : "\(appointment.title) بعد \(appointment.reminderDaysBefore) يوم"
+            content.sound = .default
+
+            let components = Calendar.current.dateComponents(
+                [.year, .month, .day, .hour, .minute], from: fireDate
+            )
+            let trigger = UNCalendarNotificationTrigger(dateMatching: components, repeats: false)
+            let request = UNNotificationRequest(
+                identifier: appointment.id.uuidString, content: content, trigger: trigger
+            )
+            center.add(request)
+        }
+    }
+}
+
+// MARK: - Formatting helpers
+
+enum DateFormatting {
+    static var hijriCalendar: Calendar {
+        var calendar = Calendar(identifier: .islamicUmmAlQura)
+        calendar.locale = Locale(identifier: "ar_SA")
+        calendar.firstWeekday = 1
+        return calendar
+    }
+
+    static func hijri(_ date: Date, style: DateFormatter.Style = .full) -> String {
+        let formatter = DateFormatter()
+        formatter.calendar = hijriCalendar
+        formatter.locale = Locale(identifier: "ar_SA")
+        formatter.dateStyle = style
+        formatter.timeStyle = .none
+        return formatter.string(from: date)
+    }
+
+    static func gregorian(_ date: Date) -> String {
+        let formatter = DateFormatter()
+        formatter.calendar = Calendar(identifier: .gregorian)
+        formatter.locale = Locale(identifier: "ar_SA")
+        formatter.dateStyle = .long
+        formatter.timeStyle = .none
+        return formatter.string(from: date)
+    }
+
+    static func time(_ date: Date) -> String {
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "ar_SA")
+        formatter.dateStyle = .none
+        formatter.timeStyle = .short
+        return formatter.string(from: date)
+    }
+
+    static func monthTitle(_ date: Date) -> String {
+        let formatter = DateFormatter()
+        formatter.calendar = hijriCalendar
+        formatter.locale = Locale(identifier: "ar_SA")
+        formatter.dateFormat = "MMMM yyyy"
+        return formatter.string(from: date) + " هـ"
+    }
+}
+
+// MARK: - Views
+
+struct ContentView: View {
+    var body: some View {
+        TabView {
+            CalendarView()
+                .tabItem { Label("التقويم", systemImage: "calendar") }
+            AppointmentsView()
+                .tabItem { Label("مواعيدي", systemImage: "bell") }
+            ConverterView()
+                .tabItem { Label("المحوّل", systemImage: "arrow.left.arrow.right") }
+        }
+        .tint(Color(red: 0.05, green: 0.45, blue: 0.35))
+    }
+}
+
+struct CalendarView: View {
+    @EnvironmentObject private var store: AppointmentStore
+    @State private var displayedMonth = Date()
+    @State private var selectedDate = Date()
+
+    private var calendar: Calendar { DateFormatting.hijriCalendar }
+
+    private var daysInMonth: [Date] {
+        guard let interval = calendar.dateInterval(of: .month, for: displayedMonth),
+              let range = calendar.range(of: .day, in: .month, for: displayedMonth) else {
+            return []
+        }
+        return range.compactMap { calendar.date(byAdding: .day, value: $0 - 1, to: interval.start) }
+    }
+
+    private var leadingBlanks: Int {
+        guard let first = daysInMonth.first else { return 0 }
+        return (calendar.component(.weekday, from: first) - calendar.firstWeekday + 7) % 7
+    }
+
+    var body: some View {
+        NavigationStack {
+            ScrollView {
+                VStack(spacing: 20) {
+                    todayCard
+                    monthHeader
+                    weekdayHeader
+                    monthGrid
+                    selectedDayCard
+                }
+                .padding()
+            }
+            .navigationTitle("التقويم الهجري")
+            .background(Color(red: 0.97, green: 0.96, blue: 0.92).ignoresSafeArea())
+        }
+    }
+
+    private var todayCard: some View {
+        VStack(spacing: 6) {
+            Text("اليوم")
+                .font(.subheadline)
+                .foregroundStyle(.secondary)
+            Text(DateFormatting.hijri(Date()))
+                .font(.title2.bold())
+                .multilineTextAlignment(.center)
+            Text(DateFormatting.gregorian(Date()))
+                .font(.subheadline)
+                .foregroundStyle(.secondary)
+        }
+        .frame(maxWidth: .infinity)
+        .padding()
+        .background(.white, in: RoundedRectangle(cornerRadius: 20))
+        .shadow(color: .black.opacity(0.06), radius: 8, y: 3)
+    }
+
+    private var monthHeader: some View {
+        HStack {
+            Button {
+                moveMonth(by: -1)
+            } label: {
+                Image(systemName: "chevron.right")
+            }
+            Spacer()
+            Text(DateFormatting.monthTitle(displayedMonth))
+                .font(.title3.bold())
+            Spacer()
+            Button {
+                moveMonth(by: 1)
+            } label: {
+                Image(systemName: "chevron.left")
+            }
+        }
+        .font(.title3)
+    }
+
+    private var weekdayHeader: some View {
+        HStack {
+            ForEach(["الأحد", "الاثنين", "الثلاثاء", "الأربعاء", "الخميس", "الجمعة", "السبت"], id: \.self) { day in
+                Text(day)
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
+                    .frame(maxWidth: .infinity)
+            }
+        }
+    }
+
+    private var monthGrid: some View {
+        LazyVGrid(columns: Array(repeating: GridItem(.flexible()), count: 7), spacing: 10) {
+            ForEach(0..<leadingBlanks, id: \.self) { _ in
+                Color.clear.frame(height: 44)
+            }
+            ForEach(daysInMonth, id: \.self) { date in
+                dayCell(date)
+            }
+        }
+        .padding()
+        .background(.white, in: RoundedRectangle(cornerRadius: 20))
+        .shadow(color: .black.opacity(0.06), radius: 8, y: 3)
+    }
+
+    private func dayCell(_ date: Date) -> some View {
+        let isToday = calendar.isDateInToday(date)
+        let isSelected = calendar.isDate(date, inSameDayAs: selectedDate)
+        let hasAppointment = store.appointments.contains { calendar.isDate($0.date, inSameDayAs: date) }
+
+        return Button {
+            selectedDate = date
+        } label: {
+            VStack(spacing: 2) {
+                Text("\(calendar.component(.day, from: date))")
+                    .font(.body.weight(isToday || isSelected ? .bold : .regular))
+                Circle()
+                    .fill(hasAppointment ? Color.orange : Color.clear)
+                    .frame(width: 6, height: 6)
+            }
+            .frame(width: 42, height: 44)
+            .foregroundStyle(isSelected ? .white : .primary)
+            .background(
+                isSelected ? Color(red: 0.05, green: 0.45, blue: 0.35)
+                    : (isToday ? Color(red: 0.05, green: 0.45, blue: 0.35).opacity(0.15) : Color.clear),
+                in: RoundedRectangle(cornerRadius: 12)
+            )
+        }
+        .buttonStyle(.plain)
+    }
+
+    private var selectedDayCard: some View {
+        let dayAppointments = store.appointments.filter {
+            calendar.isDate($0.date, inSameDayAs: selectedDate)
+        }
+        return VStack(alignment: .leading, spacing: 8) {
+            Text(DateFormatting.hijri(selectedDate))
+                .font(.headline)
+            Text(DateFormatting.gregorian(selectedDate))
+                .font(.subheadline)
+                .foregroundStyle(.secondary)
+            if dayAppointments.isEmpty {
+                Text("لا توجد مواعيد في هذا اليوم.")
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+            } else {
+                ForEach(dayAppointments) { appointment in
+                    Label("\(appointment.title) — \(DateFormatting.time(appointment.date))",
+                          systemImage: "clock")
+                        .font(.subheadline)
+                }
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding()
+        .background(.white, in: RoundedRectangle(cornerRadius: 20))
+        .shadow(color: .black.opacity(0.06), radius: 8, y: 3)
+    }
+
+    private func moveMonth(by value: Int) {
+        if let next = calendar.date(byAdding: .month, value: value, to: displayedMonth) {
+            displayedMonth = next
+        }
+    }
+}
+
+struct AppointmentsView: View {
+    @EnvironmentObject private var store: AppointmentStore
+    @State private var showingAdd = false
+
+    var body: some View {
+        NavigationStack {
+            List {
+                if store.appointments.isEmpty {
+                    Text("ما عندك مواعيد بعد. اضغط + لإضافة أول موعد.")
+                        .foregroundStyle(.secondary)
+                }
+                ForEach(store.appointments) { appointment in
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text(appointment.title)
+                            .font(.headline)
+                        Text(DateFormatting.hijri(appointment.date))
+                            .font(.subheadline)
+                        Text("\(DateFormatting.gregorian(appointment.date)) — \(DateFormatting.time(appointment.date))")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                        Text(daysRemainingText(for: appointment.date))
+                            .font(.caption.bold())
+                            .foregroundStyle(Color(red: 0.05, green: 0.45, blue: 0.35))
+                        if !appointment.notes.isEmpty {
+                            Text(appointment.notes)
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+                    .padding(.vertical, 4)
+                }
+                .onDelete { store.delete(at: $0) }
+            }
+            .navigationTitle("مواعيدي")
+            .toolbar {
+                ToolbarItem(placement: .topBarLeading) {
+                    Button {
+                        showingAdd = true
+                    } label: {
+                        Image(systemName: "plus")
+                    }
+                }
+            }
+            .sheet(isPresented: $showingAdd) {
+                AddAppointmentView()
+            }
+        }
+    }
+
+    private func daysRemainingText(for date: Date) -> String {
+        let days = Calendar.current.dateComponents(
+            [.day],
+            from: Calendar.current.startOfDay(for: Date()),
+            to: Calendar.current.startOfDay(for: date)
+        ).day ?? 0
+        if days > 1 { return "باقي \(days) يوم" }
+        if days == 1 { return "باقي يوم واحد" }
+        if days == 0 { return "الموعد اليوم" }
+        return "فات الموعد قبل \(-days) يوم"
+    }
+}
+
+struct AddAppointmentView: View {
+    @EnvironmentObject private var store: AppointmentStore
+    @Environment(\.dismiss) private var dismiss
+    @State private var title = ""
+    @State private var date = Date()
+    @State private var reminderDaysBefore = 1
+    @State private var notes = ""
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section("الموعد") {
+                    TextField("اسم الموعد", text: $title)
+                    DatePicker("التاريخ والوقت", selection: $date)
+                    Text(DateFormatting.hijri(date))
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                }
+                Section("التذكير") {
+                    Stepper("قبل الموعد بـ \(reminderDaysBefore) يوم",
+                            value: $reminderDaysBefore, in: 0...30)
+                }
+                Section("ملاحظات") {
+                    TextField("ملاحظات (اختياري)", text: $notes)
+                }
+            }
+            .navigationTitle("موعد جديد")
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("إلغاء") { dismiss() }
+                }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("حفظ") {
+                        store.add(Appointment(
+                            title: title.trimmingCharacters(in: .whitespaces),
+                            date: date,
+                            reminderDaysBefore: reminderDaysBefore,
+                            notes: notes
+                        ))
+                        dismiss()
+                    }
+                    .disabled(title.trimmingCharacters(in: .whitespaces).isEmpty)
+                }
+            }
+        }
+    }
+}
+
+struct ConverterView: View {
+    @State private var date = Date()
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section("اختر التاريخ الميلادي") {
+                    DatePicker("التاريخ", selection: $date, displayedComponents: .date)
+                        .datePickerStyle(.graphical)
+                }
+                Section("المقابل الهجري") {
+                    Text(DateFormatting.hijri(date))
+                        .font(.title3.bold())
+                    Text(DateFormatting.gregorian(date))
+                        .foregroundStyle(.secondary)
+                }
+            }
+            .navigationTitle("محوّل التاريخ")
+        }
+    }
+}

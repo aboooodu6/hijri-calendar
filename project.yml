@@ -1,0 +1,31 @@
+name: HijriCalendar
+options:
+  bundleIdPrefix: com.abdulaziz
+  deploymentTarget:
+    iOS: "16.0"
+settings:
+  base:
+    SWIFT_VERSION: "5.9"
+    MARKETING_VERSION: "1.0"
+    CURRENT_PROJECT_VERSION: "1"
+targets:
+  HijriCalendar:
+    type: application
+    platform: iOS
+    sources:
+      - HijriCalendar
+    info:
+      path: HijriCalendar/Info.plist
+      properties:
+        CFBundleDisplayName: التقويم الهجري
+        UILaunchScreen: {}
+        UISupportedInterfaceOrientations:
+          - UIInterfaceOrientationPortrait
+        UIApplicationSceneManifest:
+          UIApplicationSupportsMultipleScenes: false
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.abdulaziz.hijricalendar
+        TARGETED_DEVICE_FAMILY: "1,2"
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        INFOPLIST_KEY_UIApplicationSceneManifest_Generation: true
