@@ -1,3 +1,4 @@
+// Hijri calendar app
 import SwiftUI
 import UserNotifications
 import PhotosUI
