@@ -31,3 +31,23 @@ targets:
         TARGETED_DEVICE_FAMILY: "1,2"
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
         INFOPLIST_KEY_UIApplicationSceneManifest_Generation: true
+    dependencies:
+      - target: HijriWidget
+        embed: true
+  HijriWidget:
+    type: app-extension
+    platform: iOS
+    sources:
+      - HijriWidget
+    info:
+      path: HijriWidget/Info.plist
+      properties:
+        CFBundleDisplayName: التاريخ الهجري
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.widgetkit-extension
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.abdulaziz.hijricalendar.widget
+        TARGETED_DEVICE_FAMILY: "1,2"
+        SKIP_INSTALL: true
+        LD_RUNPATH_SEARCH_PATHS: "$(inherited) @executable_path/Frameworks @executable_path/../../Frameworks"
