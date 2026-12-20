@@ -457,6 +457,89 @@ struct CalendarView: View {
     }
 }
 
+struct CountdownCardsView: View {
+    @AppStorage("salary.day") private var salaryDay = 27
+
+    private var ramadanDate: Date {
+        let calendar = DateFormatting.hijriCalendar
+        let now = Date()
+        let components = calendar.dateComponents([.year, .month], from: now)
+        var year = components.year ?? 1448
+        if (components.month ?? 1) > 9 { year += 1 }
+        var target = DateComponents()
+        target.year = year
+        target.month = 9
+        target.day = 1
+        return calendar.date(from: target) ?? now
+    }
+
+    private var salaryDate: Date {
+        let calendar = Calendar(identifier: .gregorian)
+        let now = Date()
+        func dateIn(monthOffset: Int) -> Date {
+            let base = calendar.date(byAdding: .month, value: monthOffset, to: now) ?? now
+            var components = calendar.dateComponents([.year, .month], from: base)
+            let daysInMonth = calendar.range(of: .day, in: .month, for: base)?.count ?? 30
+            components.day = min(salaryDay, daysInMonth)
+            return calendar.date(from: components) ?? now
+        }
+        let thisMonth = dateIn(monthOffset: 0)
+        if calendar.startOfDay(for: thisMonth) >= calendar.startOfDay(for: now) {
+            return thisMonth
+        }
+        return dateIn(monthOffset: 1)
+    }
+
+    private func daysUntil(_ date: Date) -> Int {
+        Calendar.current.dateComponents(
+            [.day],
+            from: Calendar.current.startOfDay(for: Date()),
+            to: Calendar.current.startOfDay(for: date)
+        ).day ?? 0
+    }
+
+    var body: some View {
+        HStack(spacing: 12) {
+            card(
+                icon: "moon.stars.fill",
+                title: "باقي على رمضان",
+                days: daysUntil(ramadanDate),
+                subtitle: DateFormatting.hijri(ramadanDate, style: .medium),
+                color: Color(red: 0.35, green: 0.20, blue: 0.65)
+            )
+            card(
+                icon: "banknote.fill",
+                title: "باقي على الراتب",
+                days: daysUntil(salaryDate),
+                subtitle: DateFormatting.gregorian(salaryDate),
+                color: Color(red: 0.05, green: 0.45, blue: 0.35)
+            )
+        }
+        Stepper("يوم الراتب: \(salaryDay) من الشهر الميلادي", value: $salaryDay, in: 1...31)
+            .font(.subheadline)
+    }
+
+    private func card(icon: String, title: String, days: Int, subtitle: String, color: Color) -> some View {
+        VStack(spacing: 4) {
+            Image(systemName: icon)
+                .font(.title3)
+                .foregroundStyle(color)
+            Text(title)
+                .font(.subheadline.bold())
+            Text(days == 0 ? "اليوم" : "\(days) يوم")
+                .font(.title.bold())
+                .foregroundStyle(color)
+            Text(subtitle)
+                .font(.caption2)
+                .foregroundStyle(.secondary)
+                .multilineTextAlignment(.center)
+        }
+        .frame(maxWidth: .infinity)
+        .padding(.vertical, 12)
+        .background(color.opacity(0.08), in: RoundedRectangle(cornerRadius: 16))
+    }
+}
+
 struct AppointmentsView: View {
     @EnvironmentObject private var store: AppointmentStore
     @State private var showingAdd = false
@@ -464,6 +547,9 @@ struct AppointmentsView: View {
     var body: some View {
         NavigationStack {
             List {
+                Section {
+                    CountdownCardsView()
+                }
                 if store.appointments.isEmpty {
                     Text("ما عندك مواعيد بعد. اضغط + لإضافة أول موعد.")
                         .foregroundStyle(.secondary)
