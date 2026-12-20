@@ -12,6 +12,87 @@ struct Appointment: Identifiable, Codable, Equatable {
     var reminderDaysBefore: Int
     var notes: String = ""
     var photoData: Data? = nil
+    var category: String = "موعد"
+
+    enum CodingKeys: String, CodingKey {
+        case id, title, date, reminderDaysBefore, notes, photoData, category
+    }
+
+    init(id: UUID = UUID(), title: String, date: Date, reminderDaysBefore: Int,
+         notes: String = "", photoData: Data? = nil, category: String = "موعد") {
+        self.id = id
+        self.title = title
+        self.date = date
+        self.reminderDaysBefore = reminderDaysBefore
+        self.notes = notes
+        self.photoData = photoData
+        self.category = category
+    }
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        id = try container.decode(UUID.self, forKey: .id)
+        title = try container.decode(String.self, forKey: .title)
+        date = try container.decode(Date.self, forKey: .date)
+        reminderDaysBefore = try container.decode(Int.self, forKey: .reminderDaysBefore)
+        notes = try container.decodeIfPresent(String.self, forKey: .notes) ?? ""
+        photoData = try container.decodeIfPresent(Data.self, forKey: .photoData)
+        category = try container.decodeIfPresent(String.self, forKey: .category) ?? "موعد"
+    }
+}
+
+enum AppointmentCategory {
+    static let all: [(name: String, icon: String, color: Color)] = [
+        ("موعد", "pin.fill", .purple),
+        ("ملاحظة", "note.text", .orange),
+        ("مستشفى", "cross.case.fill", .red),
+        ("اجتماع", "person.2.fill", .blue),
+        ("اتصال", "phone.fill", .green),
+        ("مهم", "exclamationmark.triangle.fill", .orange)
+    ]
+
+    static func icon(for name: String) -> String {
+        all.first { $0.name == name }?.icon ?? "pin.fill"
+    }
+
+    static func color(for name: String) -> Color {
+        all.first { $0.name == name }?.color ?? .purple
+    }
+}
+
+struct CategoryPicker: View {
+    @Binding var selected: String
+
+    var body: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 14) {
+                ForEach(AppointmentCategory.all, id: \.name) { item in
+                    Button {
+                        selected = item.name
+                    } label: {
+                        VStack(spacing: 6) {
+                            Image(systemName: item.icon)
+                                .font(.title2)
+                                .foregroundStyle(item.color)
+                                .frame(width: 56, height: 56)
+                                .background(item.color.opacity(0.12), in: Circle())
+                                .overlay(
+                                    Circle().stroke(
+                                        selected == item.name ? item.color : .clear,
+                                        lineWidth: 3
+                                    )
+                                )
+                            Text(item.name)
+                                .font(.caption)
+                                .foregroundStyle(.primary)
+                        }
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+            .padding(.vertical, 4)
+        }
+    }
 }
 
 @MainActor
@@ -41,11 +122,11 @@ final class AppointmentStore: ObservableObject {
             Appointment(title: "موعد عيادة السكري الافتراضية",
                         date: make(2026, 12, 27, 13, 20),
                         reminderDaysBefore: 6,
-                        notes: "التذكير المبكر عشان التحليل."),
+                        notes: "التذكير المبكر عشان التحليل.", category: "مستشفى"),
             Appointment(title: "موعد إبراهيم لطب وجراحة العيون",
                         date: make(2027, 2, 1, 8, 30),
                         reminderDaysBefore: 1,
-                        notes: "موعد افتراضي.")
+                        notes: "موعد افتراضي.", category: "مستشفى")
         ]
     }
 
@@ -207,6 +288,7 @@ struct CalendarView: View {
     @EnvironmentObject private var store: AppointmentStore
     @State private var displayedMonth = Date()
     @State private var selectedDate = Date()
+    @State private var showingAdd = false
 
     private var calendar: Calendar { DateFormatting.hijriCalendar }
 
@@ -236,6 +318,9 @@ struct CalendarView: View {
                 .padding()
             }
             .navigationTitle("التقويم الهجري")
+            .sheet(isPresented: $showingAdd) {
+                AddAppointmentView(initialDate: selectedDate)
+            }
             .background(Color(red: 0.97, green: 0.96, blue: 0.92).ignoresSafeArea())
         }
     }
@@ -310,6 +395,7 @@ struct CalendarView: View {
 
         return Button {
             selectedDate = date
+            showingAdd = true
         } label: {
             VStack(spacing: 2) {
                 Text("\(calendar.component(.day, from: date))")
@@ -346,10 +432,17 @@ struct CalendarView: View {
             } else {
                 ForEach(dayAppointments) { appointment in
                     Label("\(appointment.title) — \(DateFormatting.time(appointment.date))",
-                          systemImage: "clock")
+                          systemImage: AppointmentCategory.icon(for: appointment.category))
                         .font(.subheadline)
                 }
             }
+            Button {
+                showingAdd = true
+            } label: {
+                Label("إضافة موعد أو ملاحظة في هذا اليوم", systemImage: "plus.circle.fill")
+                    .font(.headline)
+            }
+            .padding(.top, 4)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding()
@@ -389,8 +482,12 @@ struct AppointmentsView: View {
                             .clipShape(RoundedRectangle(cornerRadius: 10))
                     }
                     VStack(alignment: .leading, spacing: 4) {
-                        Text(appointment.title)
-                            .font(.headline)
+                        HStack(spacing: 6) {
+                            Image(systemName: AppointmentCategory.icon(for: appointment.category))
+                                .foregroundStyle(AppointmentCategory.color(for: appointment.category))
+                            Text(appointment.title)
+                                .font(.headline)
+                        }
                         Text(DateFormatting.hijri(appointment.date))
                             .font(.subheadline)
                         Text("\(DateFormatting.gregorian(appointment.date)) — \(DateFormatting.time(appointment.date))")
@@ -461,7 +558,17 @@ struct AddAppointmentView: View {
     @EnvironmentObject private var store: AppointmentStore
     @Environment(\.dismiss) private var dismiss
     @State private var title = ""
-    @State private var date = Date()
+    @State private var date: Date
+    @State private var category = "موعد"
+
+    init(initialDate: Date = Date()) {
+        let calendar = Calendar.current
+        var components = calendar.dateComponents([.year, .month, .day], from: initialDate)
+        let now = calendar.dateComponents([.hour, .minute], from: Date())
+        components.hour = now.hour
+        components.minute = now.minute
+        _date = State(initialValue: calendar.date(from: components) ?? initialDate)
+    }
     @State private var reminderDaysBefore = 1
     @State private var notes = ""
     @State private var photoItem: PhotosPickerItem?
@@ -483,8 +590,11 @@ struct AddAppointmentView: View {
                             .clipShape(RoundedRectangle(cornerRadius: 12))
                     }
                 }
+                Section("النوع") {
+                    CategoryPicker(selected: $category)
+                }
                 Section("الموعد") {
-                    TextField("اسم الموعد", text: $title)
+                    TextField("أدخل الموعد", text: $title)
                     DatePicker("التاريخ والوقت", selection: $date)
                     Text(DateFormatting.hijri(date))
                         .font(.subheadline)
@@ -511,7 +621,7 @@ struct AddAppointmentView: View {
                     Button("إلغاء") { dismiss() }
                 }
                 ToolbarItem(placement: .confirmationAction) {
-                    Button("حفظ") {
+                    Button("تسجيل") {
                         store.add(Appointment(
                             title: title.trimmingCharacters(in: .whitespaces),
                             date: date,
@@ -551,6 +661,9 @@ struct AppointmentDetailView: View {
                     Label(appointment.photoData == nil ? "إرفاق صورة الموعد" : "تغيير الصورة",
                           systemImage: "photo.badge.plus")
                 }
+            }
+            Section("النوع") {
+                CategoryPicker(selected: $appointment.category)
             }
             Section("الموعد") {
                 TextField("اسم الموعد", text: $appointment.title)
