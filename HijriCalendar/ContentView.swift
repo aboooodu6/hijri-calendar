@@ -60,7 +60,7 @@ final class AppointmentStore: ObservableObject {
         appointments[index] = appointment
         appointments.sort { $0.date < $1.date }
         UNUserNotificationCenter.current().removePendingNotificationRequests(
-            withIdentifiers: [appointment.id.uuidString]
+            withIdentifiers: notificationIDs(for: appointment)
         )
         scheduleNotification(for: appointment)
     }
@@ -69,7 +69,7 @@ final class AppointmentStore: ObservableObject {
         let removed = offsets.map { appointments[$0] }
         appointments.remove(atOffsets: offsets)
         UNUserNotificationCenter.current().removePendingNotificationRequests(
-            withIdentifiers: removed.map { $0.id.uuidString }
+            withIdentifiers: removed.flatMap { notificationIDs(for: $0) }
         )
     }
 
@@ -79,32 +79,53 @@ final class AppointmentStore: ObservableObject {
         }
     }
 
+    private func notificationIDs(for appointment: Appointment) -> [String] {
+        ["", "-hour", "-now"].map { appointment.id.uuidString + $0 }
+    }
+
     private func scheduleNotification(for appointment: Appointment) {
         let center = UNUserNotificationCenter.current()
         center.requestAuthorization(options: [.alert, .sound, .badge]) { granted, _ in
             guard granted else { return }
-            let fireDate = Calendar.current.date(
+            let calendar = Calendar.current
+            let earlyDate = calendar.date(
                 byAdding: .day, value: -appointment.reminderDaysBefore, to: appointment.date
             ) ?? appointment.date
-            guard fireDate > Date() else { return }
-
-            let content = UNMutableNotificationContent()
-            content.title = "تذكير موعد"
-            content.body = appointment.reminderDaysBefore == 0
-                ? appointment.title
-                : "\(appointment.title) بعد \(appointment.reminderDaysBefore) يوم"
-            content.sound = .default
-
-            let components = Calendar.current.dateComponents(
-                [.year, .month, .day, .hour, .minute], from: fireDate
-            )
-            let trigger = UNCalendarNotificationTrigger(dateMatching: components, repeats: false)
-            let request = UNNotificationRequest(
-                identifier: appointment.id.uuidString, content: content, trigger: trigger
-            )
-            center.add(request)
+            let alarms: [(String, Date, String)] = [
+                ("", earlyDate, appointment.reminderDaysBefore == 0
+                    ? appointment.title
+                    : "\(appointment.title) بعد \(appointment.reminderDaysBefore) يوم"),
+                ("-hour", calendar.date(byAdding: .hour, value: -1, to: appointment.date) ?? appointment.date,
+                 "\(appointment.title) بعد ساعة"),
+                ("-now", appointment.date, "حان وقت \(appointment.title)")
+            ]
+            for (suffix, fireDate, body) in alarms where fireDate > Date() {
+                let content = UNMutableNotificationContent()
+                content.title = "⏰ منبه موعد"
+                content.body = body
+                content.sound = .default
+                let components = calendar.dateComponents(
+                    [.year, .month, .day, .hour, .minute], from: fireDate
+                )
+                let trigger = UNCalendarNotificationTrigger(dateMatching: components, repeats: false)
+                let request = UNNotificationRequest(
+                    identifier: appointment.id.uuidString + suffix,
+                    content: content, trigger: trigger
+                )
+                center.add(request)
+            }
         }
     }
+
+    func rescheduleAll() {
+        for appointment in appointments {
+            UNUserNotificationCenter.current().removePendingNotificationRequests(
+                withIdentifiers: notificationIDs(for: appointment)
+            )
+            scheduleNotification(for: appointment)
+        }
+    }
+
 }
 
 // MARK: - Formatting helpers
@@ -118,12 +139,19 @@ enum DateFormatting {
     }
 
     static func hijri(_ date: Date, style: DateFormatter.Style = .full) -> String {
-        let formatter = DateFormatter()
-        formatter.calendar = hijriCalendar
-        formatter.locale = Locale(identifier: "ar_SA")
-        formatter.dateStyle = style
-        formatter.timeStyle = .none
-        return formatter.string(from: date)
+        let calendar = hijriCalendar
+        let monthNumber = calendar.component(.month, from: date)
+        func part(_ format: String) -> String {
+            let formatter = DateFormatter()
+            formatter.calendar = calendar
+            formatter.locale = Locale(identifier: "ar_SA")
+            formatter.dateFormat = format
+            return formatter.string(from: date)
+        }
+        if style == .full {
+            return "\(part("EEEE")) \(part("d")) \(part("MMMM")) (\(monthNumber)) \(part("yyyy")) هـ"
+        }
+        return "\(part("d")) \(part("MMMM")) (\(monthNumber)) \(part("yyyy")) هـ"
     }
 
     static func gregorian(_ date: Date) -> String {
@@ -144,17 +172,20 @@ enum DateFormatting {
     }
 
     static func monthTitle(_ date: Date) -> String {
+        let calendar = hijriCalendar
+        let monthNumber = calendar.component(.month, from: date)
         let formatter = DateFormatter()
-        formatter.calendar = hijriCalendar
+        formatter.calendar = calendar
         formatter.locale = Locale(identifier: "ar_SA")
         formatter.dateFormat = "MMMM yyyy"
-        return formatter.string(from: date) + " هـ"
+        return formatter.string(from: date) + " (\(monthNumber)) هـ"
     }
 }
 
 // MARK: - Views
 
 struct ContentView: View {
+    @EnvironmentObject private var store: AppointmentStore
     var body: some View {
         TabView {
             AppointmentsView()
@@ -166,6 +197,7 @@ struct ContentView: View {
         }
         .tint(Color(red: 0.05, green: 0.45, blue: 0.35))
         .preferredColorScheme(.light)
+        .onAppear { store.rescheduleAll() }
     }
 }
 
@@ -362,15 +394,27 @@ struct AppointmentsView: View {
                         Text("\(DateFormatting.gregorian(appointment.date)) — \(DateFormatting.time(appointment.date))")
                             .font(.caption)
                             .foregroundStyle(.secondary)
-                        Text(daysRemainingText(for: appointment.date))
-                            .font(.caption.bold())
-                            .foregroundStyle(Color(red: 0.05, green: 0.45, blue: 0.35))
+
                         if !appointment.notes.isEmpty {
                             Text(appointment.notes)
                                 .font(.caption)
                                 .foregroundStyle(.secondary)
                         }
                     }
+                    Spacer()
+                    VStack(spacing: 0) {
+                        Text("\(abs(daysRemaining(for: appointment.date)))")
+                            .font(.title2.bold())
+                        Text(countdownLabel(for: appointment.date))
+                            .font(.caption2)
+                    }
+                    .foregroundStyle(.white)
+                    .frame(width: 58, height: 58)
+                    .background(
+                        daysRemaining(for: appointment.date) < 0 ? Color.gray
+                            : Color(red: 0.05, green: 0.45, blue: 0.35),
+                        in: RoundedRectangle(cornerRadius: 14)
+                    )
                     }
                     .padding(.vertical, 4)
                     }
@@ -393,17 +437,22 @@ struct AppointmentsView: View {
         }
     }
 
-    private func daysRemainingText(for date: Date) -> String {
-        let days = Calendar.current.dateComponents(
+    private func daysRemaining(for date: Date) -> Int {
+        Calendar.current.dateComponents(
             [.day],
             from: Calendar.current.startOfDay(for: Date()),
             to: Calendar.current.startOfDay(for: date)
         ).day ?? 0
-        if days > 1 { return "باقي \(days) يوم" }
-        if days == 1 { return "باقي يوم واحد" }
-        if days == 0 { return "الموعد اليوم" }
-        return "فات الموعد قبل \(-days) يوم"
     }
+
+    private func countdownLabel(for date: Date) -> String {
+        let days = daysRemaining(for: date)
+        if days > 1 { return "يوم باقي" }
+        if days == 1 { return "بكرة" }
+        if days == 0 { return "اليوم" }
+        return "يوم فات"
+    }
+
 }
 
 struct AddAppointmentView: View {
