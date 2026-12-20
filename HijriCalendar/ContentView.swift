@@ -309,6 +309,7 @@ struct CalendarView: View {
         NavigationStack {
             ScrollView {
                 VStack(spacing: 20) {
+                    CountdownCardsView()
                     todayCard
                     monthHeader
                     weekdayHeader
